@@ -1,0 +1,1468 @@
+This file is a merged representation of a subset of the codebase, containing specifically included files, combined into a single document by Repomix.
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of a subset of the repository's contents that is considered the most important context.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Only files matching these patterns are included: src
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+src/
+  app/
+    api/
+      auth/
+        debug/
+          storage/
+            route.ts
+        logout/
+          route.ts
+        magic-link/
+          send/
+            route.ts
+          verify/
+            route.ts
+        session/
+          route.ts
+        sms/
+          send/
+            route.ts
+          verify/
+            route.ts
+        totp/
+          setup/
+            route.ts
+          verify/
+            route.ts
+    auth/
+      magic-link/
+        page.tsx
+      sms/
+        page.tsx
+      totp/
+        page.tsx
+    success/
+      page.tsx
+    globals.css
+    layout.tsx
+    page.tsx
+  lib/
+    storage.ts
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="src/app/api/auth/debug/storage/route.ts">
+import { NextResponse } from 'next/server';
+import { totpStore, otpStore } from '@/lib/storage';
+
+export async function GET() {
+  const debug = {
+    totp: {
+      size: totpStore.size,
+      keys: Array.from(totpStore.keys()),
+      entries: Array.from(totpStore.entries()).map(([key, value]) => ({
+        key,
+        secret: value.secret.substring(0, 8) + '...', // Only show partial secret for security
+        verified: value.verified
+      }))
+    },
+    otp: {
+      size: otpStore.size,
+      keys: Array.from(otpStore.keys()),
+      entries: Array.from(otpStore.entries()).map(([key, value]) => ({
+        key,
+        code: value.code,
+        expires: new Date(value.expires).toISOString(),
+        isExpired: Date.now() > value.expires
+      }))
+    },
+    timestamp: new Date().toISOString()
+  };
+
+  return NextResponse.json(debug, { status: 200 });
+}
+</file>
+
+<file path="src/app/api/auth/logout/route.ts">
+import { NextRequest, NextResponse } from 'next/server';
+
+export async function POST(request: NextRequest) {
+  const response = NextResponse.json({ 
+    message: 'Logged out successfully',
+    success: true 
+  });
+
+  // Clear the session cookie
+  response.cookies.delete('session');
+
+  return response;
+}
+</file>
+
+<file path="src/app/api/auth/magic-link/send/route.ts">
+import { NextRequest, NextResponse } from 'next/server';
+import nodemailer from 'nodemailer';
+import jwt from 'jsonwebtoken';
+
+const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key';
+
+// Create a transporter using environment variables
+const createTransporter = () => {
+  return nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port: parseInt(process.env.SMTP_PORT || '587'),
+    secure: false,
+    auth: {
+      user: process.env.SMTP_USER,
+      pass: process.env.SMTP_PASS,
+    },
+  });
+};
+
+export async function POST(request: NextRequest) {
+  try {
+    const { email } = await request.json();
+
+    if (!email) {
+      return NextResponse.json({ error: 'Email is required' }, { status: 400 });
+    }
+
+    // Generate a magic link token
+    const token = jwt.sign(
+      { email, type: 'magic-link' },
+      JWT_SECRET,
+      { expiresIn: '15m' }
+    );
+
+    const magicLink = `${process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000'}/api/auth/magic-link/verify?token=${token}`;
+
+    const transporter = createTransporter();
+
+    // Send magic link email
+    await transporter.sendMail({
+      from: process.env.FROM_EMAIL || 'noreply@example.com',
+      to: email,
+      subject: 'Your Magic Link - Mailosaur OTP Demo',
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+          <h2>Sign in to Mailosaur OTP Demo</h2>
+          <p>Click the link below to sign in to your account:</p>
+          <p>
+            <a href="${magicLink}" style="background-color: #4F46E5; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block;">
+              Sign In with Magic Link
+            </a>
+          </p>
+          <p>This link will expire in 15 minutes.</p>
+          <p>If you didn't request this, please ignore this email.</p>
+        </div>
+      `,
+    });
+
+    return NextResponse.json({ 
+      message: 'Magic link sent successfully',
+      success: true 
+    });
+
+  } catch (error) {
+    console.error('Magic link send error:', error);
+    return NextResponse.json(
+      { error: 'Failed to send magic link' },
+      { status: 500 }
+    );
+  }
+}
+</file>
+
+<file path="src/app/api/auth/magic-link/verify/route.ts">
+import { NextRequest, NextResponse } from 'next/server';
+import jwt from 'jsonwebtoken';
+
+const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key';
+
+export async function GET(request: NextRequest) {
+  try {
+    const { searchParams } = new URL(request.url);
+    const token = searchParams.get('token');
+
+    if (!token) {
+      return NextResponse.redirect(new URL('/?error=missing-token', request.url));
+    }
+
+    // Verify the magic link token
+    const payload = jwt.verify(token, JWT_SECRET) as any;
+
+    if (payload.type !== 'magic-link') {
+      return NextResponse.redirect(new URL('/?error=invalid-token', request.url));
+    }
+
+    // Create a session token
+    const sessionToken = jwt.sign(
+      { 
+        email: payload.email, 
+        authenticated: true,
+        method: 'magic-link',
+        loginTime: new Date().toISOString()
+      },
+      JWT_SECRET,
+      { expiresIn: '24h' }
+    );
+
+    // Set the session cookie and redirect to success page
+    const response = NextResponse.redirect(new URL('/success', request.url));
+    response.cookies.set('session', sessionToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      maxAge: 24 * 60 * 60, // 24 hours
+    });
+
+    return response;
+
+  } catch (error) {
+    console.error('Magic link verification error:', error);
+    if (error instanceof jwt.TokenExpiredError) {
+      return NextResponse.redirect(new URL('/?error=expired-link', request.url));
+    }
+    return NextResponse.redirect(new URL('/?error=invalid-link', request.url));
+  }
+}
+</file>
+
+<file path="src/app/api/auth/session/route.ts">
+import { NextRequest, NextResponse } from 'next/server';
+import jwt from 'jsonwebtoken';
+
+const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key';
+
+export async function GET(request: NextRequest) {
+  try {
+    const sessionToken = request.cookies.get('session')?.value;
+
+    if (!sessionToken) {
+      return NextResponse.json({ authenticated: false, user: null });
+    }
+
+    // Verify the session token
+    const payload = jwt.verify(sessionToken, JWT_SECRET) as any;
+
+    return NextResponse.json({
+      authenticated: true,
+      user: {
+        id: payload.email || payload.phone || payload.identifier,
+        email: payload.email,
+        phone: payload.phone,
+        identifier: payload.identifier,
+        method: payload.method,
+        loginTime: payload.loginTime,
+      }
+    });
+
+  } catch (error) {
+    console.error('Session verification error:', error);
+    
+    // Clear invalid session cookie
+    const response = NextResponse.json({ authenticated: false, user: null });
+    response.cookies.delete('session');
+    
+    return response;
+  }
+}
+</file>
+
+<file path="src/app/api/auth/sms/send/route.ts">
+import { NextRequest, NextResponse } from 'next/server';
+import twilio from 'twilio';
+import { otpStore, normalizeIdentifier, isValidPhone, setOtpData } from '@/lib/storage';
+
+const client = twilio(
+  process.env.TWILIO_ACCOUNT_SID,
+  process.env.TWILIO_AUTH_TOKEN
+);
+
+function generateOTP(): string {
+  return Math.floor(100000 + Math.random() * 900000).toString();
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const { phone } = await request.json();
+
+    if (!phone) {
+      return NextResponse.json({ error: 'Phone number is required' }, { status: 400 });
+    }
+
+    // Normalize and validate phone number
+    const normalizedPhone = normalizeIdentifier(phone);
+    
+    if (!isValidPhone(normalizedPhone)) {
+      return NextResponse.json({ 
+        error: 'Invalid phone number format. Please include country code (e.g., +1234567890)' 
+      }, { status: 400 });
+    }
+
+    // Generate OTP
+    const otpCode = generateOTP();
+    const expires = Date.now() + 10 * 60 * 1000; // 10 minutes
+
+    // Store OTP using normalized phone with persistence
+    setOtpData(normalizedPhone, { code: otpCode, expires });
+
+    // Send SMS via Twilio (use original phone format for Twilio)
+    await client.messages.create({
+      body: `Your verification code is: ${otpCode}. This code expires in 10 minutes.`,
+      from: process.env.TWILIO_PHONE_NUMBER,
+      to: normalizedPhone,
+    });
+
+    return NextResponse.json({ 
+      message: 'SMS sent successfully',
+      success: true 
+    });
+
+  } catch (error) {
+    console.error('SMS send error:', error);
+    return NextResponse.json(
+      { error: 'Failed to send SMS' },
+      { status: 500 }
+    );
+  }
+}
+</file>
+
+<file path="src/app/api/auth/sms/verify/route.ts">
+import { NextRequest, NextResponse } from 'next/server';
+import jwt from 'jsonwebtoken';
+import { otpStore, normalizeIdentifier, isValidPhone, deleteOtpData } from '@/lib/storage';
+
+const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key';
+
+export async function POST(request: NextRequest) {
+  try {
+    const { phone, code } = await request.json();
+
+    if (!phone || !code) {
+      return NextResponse.json({ error: 'Phone and code are required' }, { status: 400 });
+    }
+
+    // Normalize phone number to match stored format
+    const normalizedPhone = normalizeIdentifier(phone);
+    
+    if (!isValidPhone(normalizedPhone)) {
+      return NextResponse.json({ 
+        error: 'Invalid phone number format. Please include country code (e.g., +1234567890)' 
+      }, { status: 400 });
+    }
+
+    // Check if OTP exists and is valid
+    const storedOtp = otpStore.get(normalizedPhone);
+    
+    if (!storedOtp) {
+      return NextResponse.json({ error: 'No OTP found for this phone number' }, { status: 400 });
+    }
+
+    if (Date.now() > storedOtp.expires) {
+      deleteOtpData(normalizedPhone);
+      return NextResponse.json({ error: 'OTP has expired' }, { status: 400 });
+    }
+
+    if (storedOtp.code !== code) {
+      return NextResponse.json({ error: 'Invalid OTP code' }, { status: 400 });
+    }
+
+    // OTP is valid - remove it from store and create session
+    deleteOtpData(normalizedPhone);
+
+    // Create a session token
+    const sessionToken = jwt.sign(
+      { 
+        phone: normalizedPhone, 
+        authenticated: true,
+        method: 'sms',
+        loginTime: new Date().toISOString()
+      },
+      JWT_SECRET,
+      { expiresIn: '24h' }
+    );
+
+    const response = NextResponse.json({ 
+      message: 'SMS verification successful',
+      success: true 
+    });
+
+    response.cookies.set('session', sessionToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      maxAge: 24 * 60 * 60, // 24 hours
+    });
+
+    return response;
+
+  } catch (error) {
+    console.error('SMS verification error:', error);
+    return NextResponse.json(
+      { error: 'Failed to verify SMS code' },
+      { status: 500 }
+    );
+  }
+}
+</file>
+
+<file path="src/app/api/auth/totp/setup/route.ts">
+import { NextRequest, NextResponse } from 'next/server';
+import { TOTP } from 'otpauth';
+import QRCode from 'qrcode';
+import { totpStore, normalizeIdentifier, validateIdentifier, setTotpData } from '@/lib/storage';
+
+export async function POST(request: NextRequest) {
+  console.log('🚀 TOTP Setup route called');
+  
+  try {
+    const { identifier } = await request.json();
+    console.log('📧 Setup identifier received:', identifier);
+
+    if (!identifier) {
+      console.log('❌ No identifier provided');
+      return NextResponse.json({ error: 'Identifier (email/phone) is required' }, { status: 400 });
+    }
+
+    // Normalize and validate identifier
+    const normalizedIdentifier = normalizeIdentifier(identifier);
+    const validation = validateIdentifier(normalizedIdentifier);
+    
+    if (!validation.isValid) {
+      return NextResponse.json({ 
+        error: 'Invalid identifier format. Please use a valid email address or phone number with country code (e.g., +1234567890)' 
+      }, { status: 400 });
+    }
+
+    // Generate TOTP secret
+    const totp = new TOTP({
+      issuer: 'Mailosaur OTP Demo',
+      label: normalizedIdentifier,
+      algorithm: 'SHA1',
+      digits: 6,
+      period: 30,
+    });
+
+    // Store the secret using normalized identifier with persistence
+    setTotpData(normalizedIdentifier, { secret: totp.secret.base32, verified: false });
+    
+    console.log(`✅ TOTP setup complete for identifier: ${normalizedIdentifier}`);
+    console.log(`📊 Current totpStore size: ${totpStore.size}`);
+
+    // Generate QR code
+    const qrCodeUrl = await QRCode.toDataURL(totp.toString());
+
+    return NextResponse.json({
+      secret: totp.secret.base32,
+      qrCode: qrCodeUrl,
+      manualEntryKey: totp.secret.base32,
+      success: true
+    });
+
+  } catch (error) {
+    console.error('TOTP setup error:', error);
+    return NextResponse.json(
+      { error: 'Failed to setup TOTP' },
+      { status: 500 }
+    );
+  }
+}
+</file>
+
+<file path="src/app/api/auth/totp/verify/route.ts">
+import { NextRequest, NextResponse } from 'next/server';
+import { TOTP } from 'otpauth';
+import jwt from 'jsonwebtoken';
+import { totpStore, normalizeIdentifier, validateIdentifier, setTotpData } from '@/lib/storage';
+
+const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key';
+
+export async function POST(request: NextRequest) {
+  try {
+    const { identifier, code } = await request.json();
+
+    if (!identifier || !code) {
+      return NextResponse.json({ error: 'Identifier and code are required' }, { status: 400 });
+    }
+
+    // Normalize identifier to match what was stored
+    const normalizedIdentifier = normalizeIdentifier(identifier);
+    const validation = validateIdentifier(normalizedIdentifier);
+    
+    if (!validation.isValid) {
+      return NextResponse.json({ 
+        error: 'Invalid identifier format. Please use a valid email address or phone number with country code (e.g., +1234567890)' 
+      }, { status: 400 });
+    }
+
+    console.log(`TOTP verify attempt for identifier: ${normalizedIdentifier}`);
+    console.log(`Current totpStore size: ${totpStore.size}`);
+    console.log(`totpStore keys:`, Array.from(totpStore.keys()));
+
+    // Get stored TOTP secret
+    const storedTotp = totpStore.get(normalizedIdentifier);
+    
+    if (!storedTotp) {
+      return NextResponse.json({ 
+        error: `No TOTP setup found for identifier "${normalizedIdentifier}". Please complete the setup process first.`,
+        debug: {
+          requestedIdentifier: normalizedIdentifier,
+          availableIdentifiers: Array.from(totpStore.keys()),
+          storeSize: totpStore.size
+        }
+      }, { status: 400 });
+    }
+
+    // Create TOTP instance with stored secret
+    const totp = new TOTP({
+      issuer: 'Mailosaur OTP Demo',
+      label: normalizedIdentifier,
+      algorithm: 'SHA1',
+      digits: 6,
+      period: 30,
+      secret: storedTotp.secret,
+    });
+
+    // Verify the code
+    const delta = totp.validate({ token: code, window: 1 });
+    
+    if (delta === null) {
+      return NextResponse.json({ error: 'Invalid TOTP code' }, { status: 400 });
+    }
+
+    // Mark as verified and create session
+    setTotpData(normalizedIdentifier, { ...storedTotp, verified: true });
+    console.log(`✅ TOTP verification successful for identifier: ${normalizedIdentifier}`);
+
+    // Create a session token
+    const sessionToken = jwt.sign(
+      { 
+        identifier: normalizedIdentifier, 
+        authenticated: true,
+        method: 'totp',
+        loginTime: new Date().toISOString()
+      },
+      JWT_SECRET,
+      { expiresIn: '24h' }
+    );
+
+    const response = NextResponse.json({ 
+      message: 'TOTP verification successful',
+      success: true 
+    });
+
+    response.cookies.set('session', sessionToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      maxAge: 24 * 60 * 60, // 24 hours
+    });
+
+    return response;
+
+  } catch (error) {
+    console.error('TOTP verification error:', error);
+    return NextResponse.json(
+      { error: 'Failed to verify TOTP code' },
+      { status: 500 }
+    );
+  }
+}
+</file>
+
+<file path="src/app/auth/magic-link/page.tsx">
+'use client';
+
+import { useState } from 'react';
+import Link from 'next/link';
+
+export default function MagicLinkAuth() {
+  const [email, setEmail] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState('');
+
+  const handleMagicLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setMessage('');
+
+    try {
+      const response = await fetch('/api/auth/magic-link/send', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ email }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        setMessage(data.error || 'An error occurred. Please try again.');
+      } else {
+        setMessage('Check your email for the magic link!');
+      }
+    } catch (error) {
+      setMessage('An error occurred. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-50 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
+      <div className="sm:mx-auto sm:w-full sm:max-w-md">
+        <Link href="/" className="text-indigo-600 hover:text-indigo-500">
+          ← Back to home
+        </Link>
+        <h1 className="mt-6 text-center text-3xl font-extrabold text-gray-900">
+          Magic Link Authentication
+        </h1>
+        <p className="mt-2 text-center text-sm text-gray-600">
+          Enter your email to receive a magic link
+        </p>
+      </div>
+
+      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
+        <div className="bg-white py-8 px-4 shadow-sm sm:rounded-lg sm:px-10">
+          <form className="space-y-6" onSubmit={handleMagicLink}>
+            <div>
+              <label htmlFor="email" className="block text-sm font-medium text-gray-700">
+                Email address
+              </label>
+              <div className="mt-1">
+                <input
+                  id="email"
+                  name="email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="appearance-none block w-full px-3 py-2 border border-gray-300 rounded-md shadow-xs placeholder-gray-900 focus:outline-hidden focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm text-gray-700"
+                  placeholder="your@email.com"
+                />
+              </div>
+            </div>
+
+            <div>
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-xs text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {loading ? 'Sending...' : 'Send Magic Link'}
+              </button>
+            </div>
+
+            {message && (
+              <div className={`p-4 rounded-md ${message.includes('Check your email') 
+                ? 'bg-green-50 text-green-700' 
+                : 'bg-red-50 text-red-700'
+              }`}>
+                {message}
+              </div>
+            )}
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}
+</file>
+
+<file path="src/app/auth/sms/page.tsx">
+'use client';
+
+import { useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+
+export default function SMSAuth() {
+  const [phone, setPhone] = useState('');
+  const [otp, setOtp] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState('');
+  const [step, setStep] = useState<'phone' | 'verify'>('phone');
+  const router = useRouter();
+
+  const sendOTP = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setMessage('');
+
+    try {
+      const response = await fetch('/api/auth/sms/send', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ phone }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        setMessage(data.error || 'An error occurred. Please try again.');
+      } else {
+        setStep('verify');
+        setMessage('SMS sent! Enter the verification code.');
+      }
+    } catch (error) {
+      setMessage('An error occurred. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const verifyOTP = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setMessage('');
+
+    try {
+      const response = await fetch('/api/auth/sms/verify', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ phone, code: otp }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        setMessage(data.error || 'An error occurred. Please try again.');
+      } else {
+        router.push('/success');
+      }
+    } catch (error) {
+      setMessage('An error occurred. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-50 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
+      <div className="sm:mx-auto sm:w-full sm:max-w-md">
+        <Link href="/" className="text-green-600 hover:text-green-500">
+          ← Back to home
+        </Link>
+        <h1 className="mt-6 text-center text-3xl font-extrabold text-gray-900">
+          SMS Authentication
+        </h1>
+        <p className="mt-2 text-center text-sm text-gray-600">
+          {step === 'phone' 
+            ? 'Enter your phone number to receive an SMS code'
+            : 'Enter the verification code sent to your phone'
+          }
+        </p>
+      </div>
+
+      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
+        <div className="bg-white py-8 px-4 shadow-sm sm:rounded-lg sm:px-10">
+          {step === 'phone' ? (
+            <form className="space-y-6" onSubmit={sendOTP}>
+              <div>
+                <label htmlFor="phone" className="block text-sm font-medium text-gray-700">
+                  Phone number
+                </label>
+                <div className="mt-1">
+                  <input
+                    id="phone"
+                    name="phone"
+                    type="tel"
+                    required
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    className="appearance-none block w-full px-3 py-2 border border-gray-300 rounded-md shadow-xs placeholder-gray-400 focus:outline-hidden focus:ring-green-500 focus:border-green-500 sm:text-sm text-gray-900"
+                    placeholder="+1234567890"
+                  />
+                </div>
+                <p className="mt-1 text-xs text-gray-500">
+                  Include country code (e.g., +1 for US)
+                </p>
+              </div>
+
+              <div>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-xs text-sm font-medium text-white bg-green-600 hover:bg-green-700 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-green-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {loading ? 'Sending...' : 'Send SMS Code'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <form className="space-y-6" onSubmit={verifyOTP}>
+              <div>
+                <label htmlFor="otp" className="block text-sm font-medium text-gray-700">
+                  Verification Code
+                </label>
+                <div className="mt-1">
+                  <input
+                    id="otp"
+                    name="otp"
+                    type="text"
+                    required
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value)}
+                    className="appearance-none block w-full px-3 py-2 border border-gray-300 rounded-md shadow-xs placeholder-gray-400 focus:outline-hidden focus:ring-green-500 focus:border-green-500 sm:text-sm text-center text-lg tracking-widest text-gray-900"
+                    placeholder="000000"
+                    maxLength={6}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-xs text-sm font-medium text-white bg-green-600 hover:bg-green-700 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-green-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {loading ? 'Verifying...' : 'Verify Code'}
+                </button>
+              </div>
+
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setStep('phone')}
+                  className="w-full flex justify-center py-2 px-4 border border-gray-300 rounded-md shadow-xs text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-green-500"
+                >
+                  Change Phone Number
+                </button>
+              </div>
+            </form>
+          )}
+
+          {message && (
+            <div className={`mt-4 p-4 rounded-md ${message.includes('SMS sent') 
+              ? 'bg-green-50 text-green-700' 
+              : 'bg-red-50 text-red-700'
+            }`}>
+              {message}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+</file>
+
+<file path="src/app/auth/totp/page.tsx">
+'use client';
+
+import { useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+
+export default function TOTPAuth() {
+  const [identifier, setIdentifier] = useState('');
+  const [qrCode, setQrCode] = useState('');
+  const [secret, setSecret] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState('');
+  const [step, setStep] = useState<'setup' | 'verify'>('setup');
+  const router = useRouter();
+
+  const setupTOTP = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setMessage('');
+
+    try {
+      const response = await fetch('/api/auth/totp/setup', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ identifier }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        setMessage(data.error || 'An error occurred. Please try again.');
+      } else {
+        setQrCode(data.qrCode);
+        setSecret(data.secret);
+        setStep('verify');
+        setMessage('Scan the QR code with your authenticator app, then enter the 6-digit code.');
+      }
+    } catch (error) {
+      setMessage('An error occurred. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const verifyTOTP = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setMessage('');
+
+    try {
+      const response = await fetch('/api/auth/totp/verify', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ identifier, code: totpCode }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        if (data.error?.includes('No TOTP setup found')) {
+          setMessage('Setup not found. Please restart the setup process.');
+          setStep('setup');
+          setQrCode('');
+          setSecret('');
+          setTotpCode('');
+        } else {
+          setMessage(data.error || 'An error occurred. Please try again.');
+        }
+        
+        // Log debug info for development
+        if (data.debug) {
+          console.log('TOTP Debug:', data.debug);
+        }
+      } else {
+        router.push('/success');
+      }
+    } catch (error) {
+      setMessage('An error occurred. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-50 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
+      <div className="sm:mx-auto sm:w-full sm:max-w-md">
+        <Link href="/" className="text-purple-600 hover:text-purple-500">
+          ← Back to home
+        </Link>
+        <h1 className="mt-6 text-center text-3xl font-extrabold text-gray-900">
+          Authenticator App (TOTP)
+        </h1>
+        <p className="mt-2 text-center text-sm text-gray-600">
+          {step === 'setup' && 'Enter your email or phone to set up TOTP authentication'}
+          {step === 'verify' && 'Enter the code from your authenticator app'}
+        </p>
+      </div>
+
+      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
+        <div className="bg-white py-8 px-4 shadow-sm sm:rounded-lg sm:px-10">
+          {step === 'setup' && (
+            <form className="space-y-6" onSubmit={setupTOTP}>
+              <div>
+                <label htmlFor="identifier" className="block text-sm font-medium text-gray-700">
+                  Email or Phone
+                </label>
+                <div className="mt-1">
+                  <input
+                    id="identifier"
+                    name="identifier"
+                    type="text"
+                    required
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
+                    className="appearance-none block w-full px-3 py-2 border border-gray-300 rounded-md shadow-xs placeholder-gray-900 focus:outline-hidden focus:ring-purple-500 focus:border-purple-500 sm:text-sm text-gray-900"
+                    placeholder="your@email.com or +1234567890"
+                  />
+                </div>
+                <p className="mt-1 text-xs text-gray-500">
+                  Use email or phone number (with country code)
+                </p>
+              </div>
+
+              <div>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-xs text-sm font-medium text-white bg-purple-600 hover:bg-purple-700 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-purple-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {loading ? 'Setting up...' : 'Setup TOTP'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {step === 'verify' && qrCode && (
+            <div className="space-y-6">
+              <div className="text-center">
+                <p className="text-sm text-gray-600 mb-4">
+                  Scan this QR code with your authenticator app (Google Authenticator, Authy, etc.)
+                </p>
+                <div className="bg-white p-4 rounded-lg border flex justify-center">
+                  <img src={qrCode} alt="TOTP QR Code" className="max-w-full h-auto" />
+                </div>
+                <p className="text-xs text-gray-500 mt-2">
+                  Manual entry key: <code className="bg-gray-100 px-1 rounded-sm">{secret}</code>
+                </p>
+              </div>
+              
+              <form className="space-y-6" onSubmit={verifyTOTP}>
+                <div>
+                  <label htmlFor="totpCode" className="block text-sm font-medium text-gray-700">
+                    Verification Code
+                  </label>
+                  <div className="mt-1">
+                    <input
+                      id="totpCode"
+                      name="totpCode"
+                      type="text"
+                      required
+                      value={totpCode}
+                      onChange={(e) => setTotpCode(e.target.value)}
+                      className="appearance-none block w-full px-3 py-2 border border-gray-300 rounded-md shadow-xs placeholder-gray-400 focus:outline-hidden focus:ring-purple-500 focus:border-purple-500 sm:text-sm text-center text-lg tracking-widest text-gray-900"
+                      placeholder="000000"
+                      maxLength={6}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-xs text-sm font-medium text-white bg-purple-600 hover:bg-purple-700 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-purple-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {loading ? 'Verifying...' : 'Verify & Complete Setup'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+
+          {message && (
+            <div className={`mt-4 p-4 rounded-md ${message.includes('Scan the QR') 
+              ? 'bg-blue-50 text-blue-700' 
+              : message.includes('error') || message.includes('Error')
+              ? 'bg-red-50 text-red-700'
+              : 'bg-green-50 text-green-700'
+            }`}>
+              {message}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+</file>
+
+<file path="src/app/success/page.tsx">
+'use client';
+
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+
+export default function Success() {
+  const [user, setUser] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const router = useRouter();
+
+  useEffect(() => {
+    const getUser = async () => {
+      try {
+        const response = await fetch('/api/auth/session');
+        const data = await response.json();
+        
+        if (!data.authenticated) {
+          router.push('/');
+          return;
+        }
+        
+        setUser(data.user);
+      } catch (error) {
+        console.error('Session check error:', error);
+        router.push('/');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    getUser();
+  }, [router]);
+
+  const signOut = async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+      router.push('/');
+    } catch (error) {
+      console.error('Logout error:', error);
+      router.push('/');
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
+        <div className="sm:mx-auto sm:w-full sm:max-w-md">
+          <div className="bg-white py-8 px-4 shadow-sm sm:rounded-lg sm:px-10">
+            <div className="text-center">
+              <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mx-auto"></div>
+              <p className="mt-4 text-gray-600">Loading...</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
+      <div className="sm:mx-auto sm:w-full sm:max-w-md">
+        <div className="text-center">
+          <div className="mx-auto h-12 w-12 bg-green-100 rounded-full flex items-center justify-center">
+            <svg
+              className="h-6 w-6 text-green-600"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M5 13l4 4L19 7"
+              />
+            </svg>
+          </div>
+          <h1 className="mt-6 text-center text-3xl font-extrabold text-gray-900">
+            Authentication Successful!
+          </h1>
+          <p className="mt-2 text-center text-sm text-gray-600">
+            You have successfully logged in
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
+        <div className="bg-white py-8 px-4 shadow-sm sm:rounded-lg sm:px-10">
+          <div className="space-y-6">
+            <div className="bg-gray-50 p-4 rounded-md">
+              <h3 className="text-sm font-medium text-gray-900 mb-2">User Information:</h3>
+              <div className="text-sm text-gray-600 space-y-1">
+                <p><strong>User ID:</strong> {user?.id}</p>
+                {user?.email && <p><strong>Email:</strong> {user.email}</p>}
+                {user?.phone && <p><strong>Phone:</strong> {user.phone}</p>}
+                {user?.identifier && <p><strong>Identifier:</strong> {user.identifier}</p>}
+                <p><strong>Auth Method:</strong> {user?.method || 'N/A'}</p>
+                <p><strong>Login Time:</strong> {user?.loginTime ? new Date(user.loginTime).toLocaleString() : 'N/A'}</p>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <Link
+                href="/"
+                className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-xs text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition-colors"
+              >
+                Try Another Method
+              </Link>
+              
+              <button
+                onClick={signOut}
+                className="w-full flex justify-center py-2 px-4 border border-gray-300 rounded-md shadow-xs text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition-colors"
+              >
+                Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+</file>
+
+<file path="src/app/globals.css">
+@import 'tailwindcss';
+
+@theme {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+}
+
+/*
+  The default border color has changed to `currentcolor` in Tailwind CSS v4,
+  so we've added these compatibility styles to make sure everything still
+  looks the same as it did with Tailwind CSS v3.
+
+  If we ever want to remove these styles, we need to add an explicit border
+  color utility to any element that depends on these defaults.
+*/
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, currentcolor);
+  }
+}
+
+:root {
+  --background: #ffffff;
+  --foreground: #171717;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0a0a0a;
+    --foreground: #ededed;
+  }
+}
+
+body {
+  color: var(--foreground);
+  background: var(--background);
+  font-family: Arial, Helvetica, sans-serif;
+}
+</file>
+
+<file path="src/app/layout.tsx">
+import type { Metadata } from "next";
+import "./globals.css";
+
+export const metadata: Metadata = {
+  title: "Mailosaur OTP Demo",
+  description: "Demo of different one-time password login flows with Supabase",
+};
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  return (
+    <html lang="en">
+      <body className="antialiased">
+        {children}
+      </body>
+    </html>
+  );
+}
+</file>
+
+<file path="src/app/page.tsx">
+import Link from 'next/link';
+
+export default function Home() {
+  return (
+    <div className="min-h-screen bg-gray-50 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
+      <div className="sm:mx-auto sm:w-full sm:max-w-md">
+        <h1 className="mt-6 text-center text-3xl font-extrabold text-gray-900">
+          Mailosaur OTP Demo
+        </h1>
+        <p className="mt-2 text-center text-sm text-gray-600">
+          Choose your authentication method
+        </p>
+      </div>
+
+      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
+        <div className="bg-white py-8 px-4 shadow-sm sm:rounded-lg sm:px-10">
+          <div className="space-y-4">
+            <Link
+              href="/auth/magic-link"
+              className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-xs text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition-colors"
+            >
+              Magic Link Login
+            </Link>
+            
+            <Link
+              href="/auth/sms"
+              className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-xs text-sm font-medium text-white bg-green-600 hover:bg-green-700 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-green-500 transition-colors"
+            >
+              SMS Authentication
+            </Link>
+            
+            <Link
+              href="/auth/totp"
+              className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-xs text-sm font-medium text-white bg-purple-600 hover:bg-purple-700 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-purple-500 transition-colors"
+            >
+              Authenticator App (TOTP)
+            </Link>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+</file>
+
+<file path="src/lib/storage.ts">
+import fs from 'fs';
+import path from 'path';
+
+// Shared storage for authentication data with file persistence for development
+// In production, replace with Redis, database, or other persistent storage
+
+const STORAGE_DIR = path.join(process.cwd(), '.tmp');
+const TOTP_FILE = path.join(STORAGE_DIR, 'totp-store.json');
+const OTP_FILE = path.join(STORAGE_DIR, 'otp-store.json');
+
+// Ensure storage directory exists
+if (!fs.existsSync(STORAGE_DIR)) {
+  fs.mkdirSync(STORAGE_DIR, { recursive: true });
+}
+
+// Load data from file or create new Map
+function loadTotpStore(): Map<string, { secret: string; verified: boolean }> {
+  try {
+    if (fs.existsSync(TOTP_FILE)) {
+      const data = fs.readFileSync(TOTP_FILE, 'utf-8');
+      const parsed = JSON.parse(data);
+      console.log('📁 Loaded TOTP store from file:', Object.keys(parsed).length, 'entries');
+      return new Map(Object.entries(parsed));
+    }
+  } catch (error) {
+    console.error('Error loading TOTP store:', error);
+  }
+  console.log('🆕 Created new TOTP store');
+  return new Map();
+}
+
+function loadOtpStore(): Map<string, { code: string; expires: number }> {
+  try {
+    if (fs.existsSync(OTP_FILE)) {
+      const data = fs.readFileSync(OTP_FILE, 'utf-8');
+      const parsed = JSON.parse(data);
+      // Filter out expired OTPs
+      const filtered = Object.entries(parsed).filter(([_, value]: any) => Date.now() <= value.expires);
+      console.log('📁 Loaded OTP store from file:', filtered.length, 'valid entries');
+      return new Map(filtered);
+    }
+  } catch (error) {
+    console.error('Error loading OTP store:', error);
+  }
+  console.log('🆕 Created new OTP store');
+  return new Map();
+}
+
+// Save data to file
+function saveTotpStore(store: Map<string, { secret: string; verified: boolean }>) {
+  try {
+    const data = Object.fromEntries(store);
+    fs.writeFileSync(TOTP_FILE, JSON.stringify(data, null, 2));
+    console.log('💾 Saved TOTP store to file:', store.size, 'entries');
+  } catch (error) {
+    console.error('Error saving TOTP store:', error);
+  }
+}
+
+function saveOtpStore(store: Map<string, { code: string; expires: number }>) {
+  try {
+    const data = Object.fromEntries(store);
+    fs.writeFileSync(OTP_FILE, JSON.stringify(data, null, 2));
+    console.log('💾 Saved OTP store to file:', store.size, 'entries');
+  } catch (error) {
+    console.error('Error saving OTP store:', error);
+  }
+}
+
+// TOTP secrets storage with persistence
+export const totpStore = loadTotpStore();
+
+// SMS OTP storage with persistence
+export const otpStore = loadOtpStore();
+
+// Wrapper functions to save after modifications
+export function setTotpData(key: string, value: { secret: string; verified: boolean }) {
+  totpStore.set(key, value);
+  saveTotpStore(totpStore);
+}
+
+export function deleteTotpData(key: string) {
+  totpStore.delete(key);
+  saveTotpStore(totpStore);
+}
+
+export function setOtpData(key: string, value: { code: string; expires: number }) {
+  otpStore.set(key, value);
+  saveOtpStore(otpStore);
+}
+
+export function deleteOtpData(key: string) {
+  otpStore.delete(key);
+  saveOtpStore(otpStore);
+}
+
+// Utility functions for identifier normalization
+export function normalizeIdentifier(identifier: string): string {
+  return identifier.trim().toLowerCase();
+}
+
+export function isValidEmail(identifier: string): boolean {
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  return emailRegex.test(identifier);
+}
+
+export function isValidPhone(identifier: string): boolean {
+  const phoneRegex = /^\+[1-9]\d{1,14}$/;
+  return phoneRegex.test(identifier);
+}
+
+// Helper to validate identifier format
+export function validateIdentifier(identifier: string): { isValid: boolean; type: 'email' | 'phone' | 'unknown' } {
+  const normalized = normalizeIdentifier(identifier);
+  
+  if (isValidEmail(normalized)) {
+    return { isValid: true, type: 'email' };
+  }
+  
+  if (isValidPhone(normalized)) {
+    return { isValid: true, type: 'phone' };
+  }
+  
+  return { isValid: false, type: 'unknown' };
+}
+</file>
+
+</files>

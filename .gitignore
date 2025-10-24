@@ -9,3 +9,10 @@ node_modules
 CLAUDE.MD
 .tmp
 slides
+
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+/playwright/.auth/

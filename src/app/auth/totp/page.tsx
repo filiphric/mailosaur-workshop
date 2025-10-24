@@ -154,13 +154,13 @@ export default function TOTPAuth() {
               
               <form className="space-y-6" onSubmit={verifyTOTP}>
                 <div>
-                  <label htmlFor="totpCode" className="block text-sm font-medium text-gray-700">
+                  <label htmlFor="TOTP Code" className="block text-sm font-medium text-gray-700">
                     Verification Code
                   </label>
                   <div className="mt-1">
                     <input
                       id="totpCode"
-                      name="totpCode"
+                      name="TOTP Code"
                       type="text"
                       required
                       value={totpCode}
